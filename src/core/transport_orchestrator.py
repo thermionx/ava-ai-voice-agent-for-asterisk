@@ -83,6 +83,7 @@ class ContextConfig:
     background_music: Optional[str] = None  # MOH class name for background music during calls
     connection_audio: Optional[str] = None  # Caller-only ARI media while provider/pipeline connects
     greeting_interruptible: bool = False  # Allow caller speech to cancel the initial greeting
+    greeting_protected_prefix: Optional[str] = None
     
     # Phase tool configuration (Milestone 24)
     pre_call_tools: Optional[List[str]] = None  # Tool names to run after answer, before AI speaks
@@ -278,6 +279,7 @@ class TransportOrchestrator:
                 contexts[name] = ContextConfig(
                     prompt=context_dict.get('prompt'),
                     greeting=context_dict.get('greeting'),
+                    greeting_protected_prefix=context_dict.get('greeting_protected_prefix'),
                     profile=context_dict.get('profile'),
                     provider=context_dict.get('provider'),
                     voice=context_dict.get('voice'),

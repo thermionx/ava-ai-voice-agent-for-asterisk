@@ -109,3 +109,13 @@ def test_no_arg_default_unchanged_when_env_unset(monkeypatch):
     # (no behavior change for existing installs).
     monkeypatch.delenv("AGENTS_DB_PATH", raising=False)
     assert EngineAgentStore().db_path == "/app/data/operator/agents.db"
+
+
+def test_protected_greeting_prefix_survives_agent_resolution(db):
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE agents SET extra_json=? WHERE slug='sales'", (json.dumps({
+            'greeting_protected_prefix': 'Operator Zero.', 'greeting_interruptible': False,
+        }),))
+    context = EngineAgentStore(db_path=db).resolve('sales')
+    assert context.greeting_protected_prefix == 'Operator Zero.'
+    assert context.greeting_interruptible is False

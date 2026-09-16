@@ -17,7 +17,7 @@ import os
 import time
 import uuid
 import audioop
-from typing import Any, Dict, Optional, List
+from typing import Any, Dict, Optional, List, Tuple
 
 import websockets
 from websockets.asyncio.client import ClientConnection
@@ -126,6 +126,13 @@ class OpenAIRealtimeProvider(AIProviderInterface):
         # silent until the engine confirms caller-facing transport drain.
         self._greeting_transport_guard_active: bool = False
         self._greeting_guard_silence_logged: bool = False
+        self._greeting_suffix = ""
+        self._greeting_prefix_drained = False
+        self._greeting_prefix_succeeded = False
+        self._greeting_caller_spoke = False
+        self._greeting_early_turn_pending = False
+        self._greeting_early_turn_committed = False
+        self._greeting_continuation_id: Optional[str] = None
         # Debounce engine-level barge-in signals (prevents flush storms).
         self._last_barge_in_emit_ts: float = 0.0
         self._farewell_response_id: Optional[str] = None  # Track farewell response for hangup
@@ -418,6 +425,8 @@ class OpenAIRealtimeProvider(AIProviderInterface):
 
         await self.stop_session()
         self._call_id = call_id
+        self._greeting_completed = False
+        self._greeting_response_id = None
         self._pending_response = False
         self._in_audio_burst = False
         self._first_output_chunk_logged = False
@@ -665,9 +674,66 @@ class OpenAIRealtimeProvider(AIProviderInterface):
         except Exception:
             logger.error("Failed to send audio to OpenAI Realtime", call_id=self._call_id, exc_info=True)
 
+    def _split_greeting(self) -> Tuple[str, str]:
+        """Opt in only for a matching GA prefix and a nonempty remainder."""
+        greeting = (self.config.greeting or "").strip()
+        prefix = (getattr(self.config, "greeting_protected_prefix", None) or "").strip()
+        if (self._is_ga and not self._greeting_interruptible and prefix
+                and greeting.startswith(prefix) and greeting[len(prefix):].strip()):
+            return prefix, greeting[len(prefix):].strip()
+        return greeting, ""
+
+    async def on_greeting_playback_finished(self, *, drained: bool) -> None:
+        """Engine callback after confirmed playback, not generation completion."""
+        if not drained:
+            if self._greeting_suffix:
+                self._greeting_suffix = ""
+                await self._re_enable_vad()
+            return
+        self._greeting_prefix_drained = True
+        await self._continue_split_greeting()
+
+    async def _continue_split_greeting(self) -> None:
+        if not (self._greeting_suffix and self._greeting_completed
+                and self._greeting_prefix_drained):
+            return
+        suffix, self._greeting_suffix = self._greeting_suffix, ""
+        if self._closing or self._closed:
+            return
+        await self._re_enable_vad()
+        if not self._greeting_prefix_succeeded:
+            return
+        if self._greeting_caller_spoke:
+            # A turn committed while automatic responses were disabled needs
+            # one explicit response. Ongoing speech uses normal server VAD.
+            await self._respond_to_early_greeting_turn()
+            return
+        response = {
+            "instructions": (
+                f"Say exactly {json.dumps(suffix)} in English. "
+                "Do not say anything else. Then stop speaking."
+            ),
+            "tools": [],
+            "metadata": {"greeting_continuation": "true"},
+        }
+        await self._send_json({"type": "response.create", "response": response})
+        self._pending_response = True
+
+    async def _respond_to_early_greeting_turn(self) -> None:
+        if (self._greeting_early_turn_pending and self._greeting_early_turn_committed
+                and self._greeting_prefix_drained and not self._greeting_suffix):
+            self._greeting_early_turn_pending = False
+            await self._ensure_response_request()
+
     async def release_greeting_transport_guard(self) -> None:
         """Resume real caller input after the greeting is fully emitted to the caller."""
         if not self._greeting_transport_guard_active:
+            return
+        # Preserve a request started during the protected prefix, including an
+        # unfinished VAD input buffer. Full-greeting behavior is unchanged.
+        if self._greeting_suffix:
+            self._greeting_transport_guard_active = False
+            self._greeting_guard_silence_logged = False
             return
         try:
             async with self._audio_lock:
@@ -1129,6 +1195,13 @@ class OpenAIRealtimeProvider(AIProviderInterface):
             self._receive_task = None
             self._keepalive_task = None
             self._greeting_vad_task = None
+            self._greeting_suffix = ""
+            self._greeting_prefix_drained = False
+            self._greeting_prefix_succeeded = False
+            self._greeting_caller_spoke = False
+            self._greeting_early_turn_pending = False
+            self._greeting_early_turn_committed = False
+            self._greeting_continuation_id = None
             self._background_tasks.clear()
             # Unblock any pending function_call handlers and drop their sentinels so they
             # exit cleanly instead of waiting for a response.done that will never arrive.
@@ -1298,7 +1371,7 @@ class OpenAIRealtimeProvider(AIProviderInterface):
             # turn_detection lives under audio.input per official GA schema
             td_config: Dict[str, Any] = {
                 "type": "server_vad",
-                "create_response": True,
+                "create_response": not (self._split_greeting()[1] and not self._greeting_completed),
                 # Protect the first greeting before caller audio can reach VAD.
                 # A local speech_started guard cannot undo server cancellation.
                 "interrupt_response": not (
@@ -1442,6 +1515,8 @@ class OpenAIRealtimeProvider(AIProviderInterface):
             getattr(self.config, "greeting_interruptible", False)
         )
 
+        greeting, self._greeting_suffix = self._split_greeting()
+
         logger.info(
             "Configuring provider interruption for greeting playback",
             call_id=self._call_id,
@@ -1451,7 +1526,7 @@ class OpenAIRealtimeProvider(AIProviderInterface):
         if self._is_ga:
             # GA accepts this setting under audio.input, not at session level.
             # Keep VAD/transcription active so early caller speech is preserved.
-            greeting_vad = {"type": "server_vad", "create_response": True,
+            greeting_vad = {"type": "server_vad", "create_response": not bool(self._greeting_suffix),
                             "interrupt_response": self._greeting_interruptible}
             td = getattr(self.config, "turn_detection", None)
             if td is not None:
@@ -1500,6 +1575,12 @@ class OpenAIRealtimeProvider(AIProviderInterface):
                 },
             }
         
+        if self._greeting_suffix:
+            response_payload["response"]["instructions"] = (
+                f"Say exactly {json.dumps(greeting)} in English. "
+                "Do not say anything else. Then stop speaking."
+            )
+            response_payload["response"]["tools"] = []
         logger.info(
             "🎤 Sending greeting response.create",
             call_id=self._call_id,
@@ -1540,6 +1621,7 @@ class OpenAIRealtimeProvider(AIProviderInterface):
                     call_id=self._call_id
                 )
                 self._greeting_completed = True
+                self._greeting_suffix = ""  # Never continue an unconfirmed introduction.
                 try:
                     await self._re_enable_vad()
                 finally:
@@ -2029,6 +2111,8 @@ class OpenAIRealtimeProvider(AIProviderInterface):
             response_id = response.get("id")
             if response_id:
                 self._current_response_id = response_id
+                if (response.get("metadata") or {}).get("greeting_continuation") == "true":
+                    self._greeting_continuation_id = response_id
                 # Reset per-response audio tracking.
                 try:
                     self._audio_seen_response_ids.discard(response_id)
@@ -2200,6 +2284,11 @@ class OpenAIRealtimeProvider(AIProviderInterface):
             elif event_type == "response.cancelled":
                 logger.info("OpenAI response cancelled (barge-in)", call_id=self._call_id, response_id=self._current_response_id)
             
+            if (self._greeting_suffix and current_response_id == self._greeting_response_id
+                    and event_type in ("response.error", "response.cancelled")):
+                self._greeting_suffix = ""
+                self._greeting_completed = True
+                await self._re_enable_vad()
             # Re-enable VAD when greeting response completes
             # response.done fires when entire response is generated (not per-segment)
             # This is the correct event to wait for, not response.audio.done (which fires per-segment)
@@ -2214,8 +2303,13 @@ class OpenAIRealtimeProvider(AIProviderInterface):
                     response_status=(event.get("response") or {}).get("status"),
                     status_details=(event.get("response") or {}).get("status_details"),
                 )
-                # Re-enable turn_detection now that greeting is fully generated
-                await self._re_enable_vad()
+                # Split introductions stay server-protected until actual playback.
+                self._greeting_prefix_succeeded = bool(
+                    had_audio_for_response
+                    and (event.get("response") or {}).get("status") == "completed"
+                )
+                if not self._greeting_suffix:
+                    await self._re_enable_vad()
 
                 # AgentAudioDone retains greeting gating through caller-facing
                 # drain. A no-audio greeting has nothing to drain and clears
@@ -2231,6 +2325,8 @@ class OpenAIRealtimeProvider(AIProviderInterface):
                             }
                         )
                     if not had_audio_for_response:
+                        self._greeting_suffix = ""
+                        await self._re_enable_vad()
                         await self.release_greeting_transport_guard()
                 except Exception:
                     logger.debug(
@@ -2297,6 +2393,7 @@ class OpenAIRealtimeProvider(AIProviderInterface):
             self._pending_response = False
             await self._emit_assistant_transcript(event, "", is_final=True)
             self._current_response_id = None  # Clear response ID after completion
+            await self._continue_split_greeting()
             return
 
         if event_type == "conversation.item.input_audio_transcription.completed":
@@ -2350,6 +2447,16 @@ class OpenAIRealtimeProvider(AIProviderInterface):
 
         # Optional acks/telemetry for audio buffer operations
         if event_type and event_type.startswith("input_audio_buffer"):
+            if (event_type == "input_audio_buffer.speech_started"
+                    and self._split_greeting()[1] and not self._greeting_continuation_id):
+                # Also cover speech arriving while the drain callback awaits
+                # the VAD update, before the remainder has been requested.
+                self._greeting_caller_spoke = True
+            elif self._greeting_suffix and event_type == "input_audio_buffer.speech_stopped":
+                self._greeting_early_turn_pending = True
+            if event_type == "input_audio_buffer.committed" and self._greeting_early_turn_pending:
+                self._greeting_early_turn_committed = True
+                await self._respond_to_early_greeting_turn()
             # Track turn start time when user STOPS speaking (Milestone 21)
             # This measures: speech end → first AI audio response
             if event_type == "input_audio_buffer.speech_stopped":
@@ -2362,7 +2469,8 @@ class OpenAIRealtimeProvider(AIProviderInterface):
                     self._current_response_id == self._greeting_response_id
                     and not self._greeting_completed
                 )
-                if is_active_greeting and self._greeting_interruptible:
+                if ((is_active_greeting and self._greeting_interruptible)
+                        or self._current_response_id == self._greeting_continuation_id):
                     logger.info(
                         "Caller interrupted interruptible greeting",
                         call_id=self._call_id,
@@ -2975,6 +3083,14 @@ class OpenAIRealtimeProvider(AIProviderInterface):
                     headers.append(("OpenAI-Project", self.config.project_id))
                 logger.info("Reconnecting to OpenAI Realtime", call_id=call_id, attempt=attempt)
                 self.websocket = await websockets.connect(url, additional_headers=headers)
+                # A reconnect resumes the conversation, never a half-finished
+                # introduction from the old socket.
+                if self._split_greeting()[1]:
+                    self._greeting_suffix = ""
+                    self._greeting_completed = True
+                    self._greeting_early_turn_pending = False
+                    self._greeting_early_turn_committed = False
+                    self._greeting_continuation_id = None
                 # Reset minor state
                 self._pending_response = False
                 self._in_audio_burst = False

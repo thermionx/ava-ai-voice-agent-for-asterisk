@@ -738,6 +738,8 @@ class OpenAIRealtimeProviderConfig(BaseModel):
     # Optional explicit greeting to speak immediately on connect
     greeting: Optional[str] = None
     greeting_interruptible: bool = Field(default=False)
+    # GA only: exact leading text protected through transport drain.
+    greeting_protected_prefix: Optional[str] = None
     # Optional server-side turn detection configuration
     # If provided, will be sent in session.update
     class TurnDetectionConfig(BaseModel):

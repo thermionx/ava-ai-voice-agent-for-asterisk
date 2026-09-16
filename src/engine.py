@@ -1532,6 +1532,8 @@ class Engine:
                 reset_timer=reset_timer,
                 preserve_policy_state=preserve_policy_state,
             )
+        if clear_tts_gating_after_drain:
+            await self._notify_greeting_playback_finished(call_id, drained=drained)
         logger.debug(
             "Provider output lifecycle completed after transport drain",
             call_id=call_id,
@@ -1539,6 +1541,12 @@ class Engine:
             reset_timer=reset_timer,
             preserve_policy_state=preserve_policy_state,
         )
+
+    async def _notify_greeting_playback_finished(self, call_id: str, *, drained: bool) -> None:
+        provider = getattr(self, "_call_providers", {}).get(call_id)
+        notify = getattr(provider, "on_greeting_playback_finished", None)
+        if callable(notify):
+            await notify(drained=drained)
 
     async def _clear_tts_gating_after_provider_drain(
         self,
@@ -18740,6 +18748,9 @@ class Engine:
                         session.provider_overrides["greeting_interruptible"] = bool(
                             getattr(context_config, "greeting_interruptible", False)
                         )
+                        session.provider_overrides["greeting_protected_prefix"] = getattr(
+                            context_config, "greeting_protected_prefix", None
+                        )
                         if context_config.prompt:
                             prompt_to_apply = context_config.prompt
                             # Apply template substitution for caller context variables
@@ -20277,6 +20288,7 @@ class Engine:
                 if greeting:
                     cfg["greeting"] = greeting
                 cfg["greeting_interruptible"] = greeting_interruptible
+                cfg["greeting_protected_prefix"] = overrides.get("greeting_protected_prefix")
                 if prompt:
                     # Some providers call this "prompt", others "instructions"
                     cfg.setdefault("prompt", prompt)
@@ -20311,6 +20323,8 @@ class Engine:
                     setattr(cfg, "greeting", greeting)
                 if hasattr(cfg, "greeting_interruptible"):
                     setattr(cfg, "greeting_interruptible", greeting_interruptible)
+                if hasattr(cfg, "greeting_protected_prefix"):
+                    cfg.greeting_protected_prefix = overrides.get("greeting_protected_prefix")
                 if hasattr(provider, "_greeting_interruptible"):
                     provider._greeting_interruptible = greeting_interruptible
                 if prompt:
