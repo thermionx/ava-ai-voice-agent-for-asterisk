@@ -5,6 +5,7 @@ import { ConfirmDialogProvider } from './hooks/useConfirmDialog';
 import AppShell from './components/layout/AppShell';
 import Dashboard from './pages/Dashboard';
 import CallHistoryPage from './pages/CallHistoryPage';
+import BluetoothPage from './pages/BluetoothPage';
 import CallSchedulingPage from './pages/CallSchedulingPage';
 import axios from 'axios';
 
@@ -181,6 +182,7 @@ function App() {
                                             <Route path="/env" element={<EnvPage />} />
                                             <Route path="/docker" element={<DockerPage />} />
                                             <Route path="/asterisk" element={<AsteriskPage />} />
+                                            <Route path="/bluetooth" element={<BluetoothPage />} />
                                             <Route path="/logs" element={<LogsPage />} />
                                             <Route path="/terminal" element={<TerminalPage />} />
                                             <Route path="/models" element={<ModelsPage />} />
