@@ -265,6 +265,9 @@ app.include_router(vicidial.router, prefix="/api", tags=["outbound"], dependenci
 app.include_router(tools.router, prefix="/api/tools", tags=["tools"], dependencies=[Depends(auth.get_current_user)])
 app.include_router(docs.router, tags=["documentation"], dependencies=[Depends(auth.get_current_user)])
 app.include_router(custom_models.router, prefix="/api/custom-models", tags=["custom-models"], dependencies=[Depends(auth.get_current_user)])
+from api import bluetooth
+app.include_router(bluetooth.router, prefix="/api", tags=["bluetooth"])
+app.include_router(bluetooth.assets, prefix="/api", tags=["bluetooth-assets"])
 app.include_router(trusted_callers.router, prefix="/api", tags=["trusted-callers"])
 app.include_router(agents.router, prefix="/api", tags=["agents"], dependencies=[Depends(auth.get_current_user)])
 app.include_router(support.router, prefix="/api", tags=["support"], dependencies=[Depends(auth.get_current_user)])

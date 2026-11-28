@@ -64,4 +64,12 @@ elif [ -d "$project_root" ]; then
   chown -R appuser:appuser "$project_root/secrets"
 fi
 
+# Preserve access to the optional host Bluetooth control socket after gosu resets
+# supplementary groups. Only its group is granted; no system bus is mounted.
+btg_socket="${BTG_SOCKET:-/run/bt-sip-gateway/control.sock}"
+if [ -S "$btg_socket" ]; then
+  btg_gid="$(stat -c '%g' "$btg_socket")"
+  ensure_user_in_gid appuser "$btg_gid" bluetoothgateway
+fi
+
 exec gosu appuser "$@"
