@@ -47,3 +47,14 @@ async def test_unavailable_socket_has_no_host_details(monkeypatch):
         await bluetooth.host_request('GET','/status')
     assert error.value.status_code==503
     assert '/nonexistent' not in error.value.detail
+
+
+def test_pair_window_requires_login_and_empty_body(setup):
+    app,client,host=setup
+    assert client.post('/api/bluetooth/action/pair',json={}).status_code==401
+    host.assert_not_called()
+    app.dependency_overrides[get_current_user]=lambda: {'username':'test'}
+    assert client.post('/api/bluetooth/action/pair',json={'address':'11:22:33:44:55:66'}).status_code==400
+    host.assert_not_called()
+    assert client.post('/api/bluetooth/action/pair',json={}).status_code==200
+    host.assert_awaited_once_with('POST','/action/pair',{})

@@ -7,7 +7,7 @@ from auth import get_current_user
 
 router = APIRouter(prefix='/bluetooth', dependencies=[Depends(get_current_user)])
 assets = APIRouter(prefix='/bluetooth')
-ACTIONS = frozenset(('pin', 'select', 'remove', 'retry', 'cancel'))
+ACTIONS = frozenset(('pin', 'pair', 'select', 'remove', 'retry', 'cancel'))
 
 
 async def host_request(method, path, body=None):
@@ -55,7 +55,7 @@ async def perform(action: str, body: Action, response: Response):
     if action not in ACTIONS:
         raise HTTPException(404, 'Unknown Bluetooth action')
     data = body.model_dump(exclude_none=True)
-    required = {'pin': {'pin', 'enabled'}, 'select': {'address'}, 'remove': {'address'}, 'retry': set(), 'cancel': set()}[action]
+    required = {'pin': {'pin', 'enabled'}, 'select': {'address'}, 'remove': {'address'}, 'pair': set(), 'retry': set(), 'cancel': set()}[action]
     if set(data) != required:
         raise HTTPException(400, 'Invalid Bluetooth action fields')
     return (await host_request('POST', '/action/'+action, data)).json()
