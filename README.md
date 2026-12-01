@@ -1503,6 +1503,15 @@ Brian confirmed the latest delivery/appointment phone test worked. YAML alone do
 See the [screening change record](https://github.com/thermionx/operator-zero/blob/main/docs/screening-simplification.md)
 and [household user manual](https://github.com/thermionx/operator-zero/blob/main/docs/user-manual/Operator-Zero-User-Manual.pdf).
 
+### Bluetooth telephone name
+
+On the household Operator Zero host, select **Operator Zero Telephone** in
+your phone’s Bluetooth settings. The independent Telephone Bridge Pi appears
+as **ThermionX Telephone**. These are Bluetooth display names; the Operator Zero
+and AVA project names, dashboard identity, services, and URLs are unchanged.
+Existing bonds are preserved by the rename. Pairing instructions are in the
+[Operator Zero user manual](https://github.com/thermionx/operator-zero/blob/main/docs/user-manual/Operator-Zero-User-Manual.pdf).
+
 ### Why this fork changes AVA code
 
 AVA supplies the general voice-agent platform. Operator Zero extends it for the

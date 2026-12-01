@@ -21,7 +21,7 @@ export default function BluetoothPage() {
         script.onload = () => {
             if (disposed || !root.current || !window.BluetoothPhones) return;
             cleanup = window.BluetoothPhones.mount(root.current, {
-                deviceName: 'Operator Zero iPhone Gateway',
+                deviceName: 'Operator Zero Telephone',
                 request: async (path, data) => {
                     try {
                         const result = data === undefined
