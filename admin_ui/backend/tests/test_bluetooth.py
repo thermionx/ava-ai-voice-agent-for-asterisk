@@ -58,3 +58,23 @@ def test_pair_window_requires_login_and_empty_body(setup):
     host.assert_not_called()
     assert client.post('/api/bluetooth/action/pair',json={}).status_code==200
     host.assert_awaited_once_with('POST','/action/pair',{})
+
+
+def test_multi_phone_actions_require_login_and_preserve_empty_roles(setup):
+    app, client, host = setup
+    address = '02:00:00:00:00:01'
+    roles = {'primary': None, 'alternate': address, 'selected': address}
+    for action, data in [('roles', roles), ('ring', {'address': address, 'ring': 3}),
+                         ('test-ring', {'address': address})]:
+        assert client.post('/api/bluetooth/action/' + action, json=data).status_code == 401
+    host.assert_not_called()
+    app.dependency_overrides[get_current_user] = lambda: {'username': 'test'}
+    for action, data in [('roles', roles), ('ring', {'address': address, 'ring': 3}),
+                         ('test-ring', {'address': address})]:
+        assert client.post('/api/bluetooth/action/' + action, json=data).status_code == 200
+        host.assert_awaited_with('POST', '/action/' + action, data)
+    host.reset_mock()
+    for action, data in [('roles', {'primary': address}), ('ring', {'address': address, 'ring': True}),
+                         ('test-ring', {'address': None})]:
+        assert client.post('/api/bluetooth/action/' + action, json=data).status_code in (400, 422)
+    host.assert_not_called()
